@@ -1,85 +1,373 @@
 import json
-import PIL 
-from PIL import Image, ImageDraw, ImageFont
 import logging
-from font_fredoka_one import FredokaOne
+import os
+import re
+import threading
 
-CONFIG = json.load(open("config.json"))
+import PIL
+from PIL import ImageDraw, ImageFont
+
+from .plugin_result import PluginResult, PluginStatus
+
+try:
+    from font_fredoka_one import FredokaOne
+except ImportError:
+    FredokaOne = None
+
+
 logger = logging.getLogger(__name__)
 
-import sys
-sys.path.append("..") # Adds higher directory to python modules path.
-from position import Position
 
-class FitMode():
-    NOTHING = 1     # Don't adjust the text at all.
-    ELIPSIZE = 2    # Elipsize to make it fit.
-    ADJUST_FONT = 3 # Reduze font size to make it fit.
+class FitMode:
+    NOTHING = 1
+    ELIPSIZE = 2
+    ADJUST_FONT = 3
 
-class Plugin():
-    
-    FONT = ImageFont.truetype(FredokaOne, 12 * CONFIG['UPSCALE'])
+
+class Plugin:
+    name = "UNNAMED"
+    fetch_timeout = 30
+    fetch_interval = None
+    required_config_keys = ()
+
     TEXT_COLOR, TEXT_BACKGROUND_COLOR = 0, 1
 
-    def __init__(self, position):
-        self.position = position # Position (start_X, start_Y, width, height, border)
-        self.last_data = []
-        self.last_popup = []
-    
-    def get_and_consume_popup(self):
-        popup = self.last_popup
-        self.last_popup = [] # Consume popup
-        return popup
+    def __init__(self, position, config):
+        self.position = position
+        self.config = config
+        self.base_font_size = 12 * self.config["UPSCALE"]
+        self._font_cache = {}
 
-    def check_and_store_potential_new_data(self):
-        logger.info(type(self))
-        data, popups = self.update()
-        if popups or data != self.last_data:
-            self.last_data, self.last_popup = data, popups
-            return True
-        return False
-    
-    @staticmethod
-    def fit_text(line, max_width, fit_mode, font_size):
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._worker_thread = None
+        self._active_fetch_thread = None
+        self._pending_popups = []
+        self._dirty = True
+        self._backoff_seconds = 0
+        self._result = self._load_persisted_result() or PluginResult(
+            lines=["Loading..."],
+            status=PluginStatus.LOADING,
+        )
 
-        MINIMUM_FONT_SIZE = 2
+    @classmethod
+    def validate_config(cls, config):
+        return None
 
-        logger.info(f"\nFitting text:\n{line}\nMODE: {fit_mode}")
-        if fit_mode == FitMode.NOTHING: return line
-        line_w, _ = Plugin.FONT.getsize(line)
-        if line_w < max_width: return line
+    def fetch(self):
+        return PluginResult(lines=["(not implemented)"])
 
-        while line_w >= max_width and line and font_size > MINIMUM_FONT_SIZE:
+    def render(self, result):
+        if result.status == PluginStatus.ERROR:
+            lines = [self.name, self._shorten(result.error_message or "unknown error")]
+        elif result.status == PluginStatus.LOADING:
+            lines = list(result.lines or ["Loading..."])
+        elif result.status == PluginStatus.STALE:
+            lines = list(result.lines)
+            if lines:
+                lines[0] = "! {}".format(lines[0])
+            else:
+                lines = ["! stale"]
+        else:
+            lines = list(result.lines)
+
+        image = self.render_lines(lines)
+        self._draw_status_indicator(image, result.status)
+        return image
+
+    def start(self):
+        if self._worker_thread and self._worker_thread.is_alive():
+            return
+
+        self._worker_thread = threading.Thread(
+            target=self._fetch_loop,
+            name="plugin-{}".format(self.name.lower().replace(" ", "-")),
+            daemon=True,
+        )
+        self._worker_thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=1)
+
+    def get_current_result(self):
+        with self._lock:
+            return self._result.clone()
+
+    def consume_popups(self):
+        with self._lock:
+            pending_popups = list(self._pending_popups)
+            self._pending_popups = []
+            return pending_popups
+
+    def consume_dirty(self):
+        with self._lock:
+            is_dirty = self._dirty
+            self._dirty = False
+            return is_dirty
+
+    def render_lines(self, lines, fit_mode=FitMode.NOTHING, font_size=None):
+        offset_left, curr_height = 3, 3
+        _, _, max_width, max_height = self.position.get_content_box()
+        text_image = PIL.Image.new(
+            "P",
+            (max_width, max_height),
+            Plugin.TEXT_BACKGROUND_COLOR,
+        )
+        text_on = PIL.ImageDraw.Draw(text_image)
+        font_size = font_size or self.base_font_size
+        font = self._get_font(font_size)
+
+        for raw_line in lines:
+            line = str(raw_line)
+            fitted_line, fitted_font = self.fit_text(
+                line,
+                max_width - offset_left,
+                fit_mode,
+                font_size,
+            )
+            _, line_height = self._measure_text(fitted_font, fitted_line)
+            if curr_height + line_height > max_height:
+                break
+
+            text_on.text(
+                (offset_left, curr_height),
+                fitted_line,
+                font=fitted_font,
+                fill=Plugin.TEXT_COLOR,
+            )
+            curr_height += line_height
+
+        return text_image
+
+    def _fetch_loop(self):
+        while not self._stop_event.is_set():
+            status = self._fetch_once()
+            if status == PluginStatus.ERROR:
+                self._backoff_seconds = min(self._backoff_seconds * 2 + 30, 600)
+            else:
+                self._backoff_seconds = 0
+
+            wait_seconds = self.fetch_interval_seconds() + self._backoff_seconds
+            self._stop_event.wait(timeout=wait_seconds)
+
+    def _fetch_once(self):
+        with self._lock:
+            active_fetch = self._active_fetch_thread
+
+        if active_fetch and active_fetch.is_alive():
+            logger.warning("[%s] previous fetch still running; keeping stale data", self.name)
+            self._mark_stale_locked()
+            return self.get_current_result().status
+
+        result_box = []
+        error_box = []
+
+        def run_fetch():
+            try:
+                result_box.append(self._normalize_result(self.fetch()))
+            except Exception as exc:
+                error_box.append(exc)
+
+        worker = threading.Thread(target=run_fetch, daemon=True)
+        with self._lock:
+            self._active_fetch_thread = worker
+        worker.start()
+        worker.join(timeout=self.fetch_timeout)
+
+        if worker.is_alive():
+            logger.warning("[%s] fetch() timed out after %ss", self.name, self.fetch_timeout)
+            self._mark_stale_locked()
+            return self.get_current_result().status
+
+        with self._lock:
+            self._active_fetch_thread = None
+
+        if error_box:
+            error = error_box[0]
+            logger.error(
+                "[%s] fetch() raised: %s",
+                self.name,
+                error,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            self._store_error_result(error_box[0])
+        else:
+            self._store_success_result(result_box[0])
+
+        return self.get_current_result().status
+
+    def _mark_stale_locked(self):
+        with self._lock:
+            current = self._result
+            if current.lines and current.lines != ["Loading..."]:
+                stale_result = PluginResult(lines=list(current.lines), status=PluginStatus.STALE)
+            else:
+                stale_result = PluginResult(
+                    lines=list(current.lines or ["Loading..."]),
+                    status=PluginStatus.LOADING,
+                )
+            self._update_result_locked(stale_result)
+
+    def _store_error_result(self, error):
+        with self._lock:
+            lines = list(self._result.lines)
+            if not lines and self._result.status == PluginStatus.LOADING:
+                lines = ["Loading..."]
+            error_result = PluginResult(
+                lines=lines,
+                status=PluginStatus.ERROR,
+                error_message=str(error),
+            )
+            self._update_result_locked(error_result)
+
+    def _store_success_result(self, result):
+        popups = list(result.popups)
+        stored_result = result.without_popups()
+
+        with self._lock:
+            if popups:
+                self._pending_popups.extend(popups)
+            self._update_result_locked(stored_result)
+
+        if stored_result.status == PluginStatus.OK:
+            self._persist_result(stored_result)
+
+    def _update_result_locked(self, new_result):
+        if self._result_signature(new_result) != self._result_signature(self._result):
+            self._dirty = True
+        self._result = new_result
+
+    def _normalize_result(self, result):
+        if not isinstance(result, PluginResult):
+            raise TypeError(
+                "{}.fetch() must return PluginResult, got {}".format(
+                    self.__class__.__name__,
+                    type(result).__name__,
+                )
+            )
+
+        return PluginResult(
+            lines=[str(line) for line in result.lines],
+            popups=[str(popup) for popup in result.popups],
+            status=result.status,
+            error_message=result.error_message,
+        )
+
+    def fetch_interval_seconds(self):
+        return self.fetch_interval or self.config["SECONDS_BETWEEN_CHECKING_UPDATES"]
+
+    def fit_text(self, line, max_width, fit_mode, font_size):
+        minimum_font_size = max(6, self.config["UPSCALE"] * 2)
+        current_font_size = int(font_size)
+        fitted_line = line
+        font = self._get_font(current_font_size)
+        line_width, _ = self._measure_text(font, fitted_line)
+
+        if fit_mode == FitMode.NOTHING or line_width < max_width:
+            return fitted_line, font
+
+        while line_width >= max_width and fitted_line and current_font_size >= minimum_font_size:
             if fit_mode == FitMode.ELIPSIZE:
-                line = line[:-1] # Remove last char
-                line_w, _ = Plugin.FONT.getsize(line + "..")
+                fitted_line = fitted_line[:-1]
+                line_width, _ = self._measure_text(font, fitted_line + "..")
             elif fit_mode == FitMode.ADJUST_FONT:
-                font_size -= 0.5
-                line_w, _ = Plugin.FONT.getsize(line)
-        # If we had to delete stuff from the string, so we need to elipsize
-        if fit_mode == FitMode.ELIPSIZE: line += ".." 
-        logger.info(f"FITTED LINE: {line}")
-        return line
-    
-    def render_lines(self, lines, position, fit_mode = FitMode.NOTHING, font_size = 12):
-        OFFSET_LEFT, curr_h = 3, 3
-        _, _, max_w, max_h = self.position.get_content_box()
-        txt_img = PIL.Image.new('P', (max_w, max_h), Plugin.TEXT_BACKGROUND_COLOR)
-        text_on = PIL.ImageDraw.Draw(txt_img)
-        for line in lines:
-            logger.info(f"CURR_H {curr_h}, MAX_H {max_h}")
-            fitted_line = Plugin.fit_text(line, max_w - OFFSET_LEFT, fit_mode, font_size)
-            _, line_h = self.FONT.getsize(fitted_line)
-            if curr_h + line_h > max_h: break
-            text_on.text((OFFSET_LEFT, curr_h), fitted_line,
-                         font = self.FONT, fill = Plugin.TEXT_COLOR)
-            curr_h += line_h # Assuming vertical spacing is already embedded in drawed_line
-        return txt_img
-    
-    # Common method 
-    def render(self):
-        return self.render_lines(self.last_data, self.position)  
-    
-    # Return new data, potentially popups. Will be overridden by subclasses
-    def update(self):
-        return [""], ["ERROR, Update not defined"]
+                current_font_size -= 1
+                font = self._get_font(current_font_size)
+                line_width, _ = self._measure_text(font, fitted_line)
+
+        if fit_mode == FitMode.ELIPSIZE:
+            fitted_line += ".."
+
+        return fitted_line, font
+
+    def _draw_status_indicator(self, image, status):
+        if image.width < 6 or image.height < 6:
+            return
+
+        size = max(4, min(8, min(image.size) // 5))
+        margin = 2
+        left = max(1, image.width - size - margin)
+        top = margin
+        right = image.width - margin
+        bottom = top + size
+        draw = ImageDraw.Draw(image)
+
+        if status == PluginStatus.OK:
+            draw.ellipse((left, top, right, bottom), fill=self.TEXT_COLOR)
+        elif status == PluginStatus.LOADING:
+            draw.ellipse((left, top, right, bottom), outline=self.TEXT_COLOR)
+        elif status == PluginStatus.STALE:
+            draw.rectangle(
+                (left, top, right, bottom),
+                outline=self.TEXT_COLOR,
+                fill=self.TEXT_BACKGROUND_COLOR,
+            )
+            draw.line((left, bottom, right, top), fill=self.TEXT_COLOR)
+        elif status == PluginStatus.ERROR:
+            draw.line((left, top, right, bottom), fill=self.TEXT_COLOR)
+            draw.line((left, bottom, right, top), fill=self.TEXT_COLOR)
+
+    def _persist_result(self, result):
+        cache_path = self._cache_path()
+        try:
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            with open(cache_path, "w", encoding="utf-8") as cache_file:
+                json.dump({"lines": result.lines}, cache_file)
+        except OSError as exc:
+            logger.warning("[%s] failed to persist cached result: %s", self.name, exc)
+
+    def _load_persisted_result(self):
+        cache_path = self._cache_path()
+        if not os.path.exists(cache_path):
+            return None
+
+        try:
+            with open(cache_path, "r", encoding="utf-8") as cache_file:
+                persisted = json.load(cache_file)
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("[%s] failed to load cached result: %s", self.name, exc)
+            return None
+
+        lines = persisted.get("lines")
+        if not isinstance(lines, list):
+            return None
+
+        return PluginResult(
+            lines=[str(line) for line in lines],
+            status=PluginStatus.STALE,
+        )
+
+    def _cache_path(self):
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.name.lower()).strip("_")
+        filename = "{}.json".format(safe_name or "plugin")
+        return os.path.join(self.config["PLUGIN_CACHE_DIR"], filename)
+
+    def _result_signature(self, result):
+        return (tuple(result.lines), result.status, result.error_message)
+
+    def _shorten(self, value, limit=24):
+        if len(value) <= limit:
+            return value
+        return value[: limit - 2] + ".."
+
+    def _get_font(self, font_size):
+        size = max(1, int(font_size))
+        if size not in self._font_cache:
+            self._font_cache[size] = self._load_font(size)
+        return self._font_cache[size]
+
+    def _load_font(self, font_size):
+        if FredokaOne:
+            try:
+                return ImageFont.truetype(FredokaOne, font_size)
+            except OSError:
+                logger.warning("Failed to load FredokaOne font, falling back to default font")
+        return ImageFont.load_default()
+
+    def _measure_text(self, font, text):
+        if hasattr(font, "getbbox"):
+            left, top, right, bottom = font.getbbox(text)
+            return right - left, bottom - top
+        return font.getsize(text)

@@ -1,144 +1,138 @@
-from collections import deque
-import PIL 
-from PIL import Image, ImageDraw, ImageFont
-from datetime import timedelta
-from datetime import datetime
-import pickle
-import os.path
-import json
-import re
-import iso8601
-from position import Position
-from plugins.plugin import Plugin
-import time
 import logging
+import time
 
-CONFIG = json.load(open("config.json"))
+import PIL
+from PIL import Image
+
+from plugins.plugin import Plugin
+from position import Position
+
+
 logger = logging.getLogger(__name__)
-
-UPDATE_FREQUENCY = CONFIG['SECONDS_BETWEEN_CHECKING_UPDATES']
 FLIP_VERTICALLY = True
 
+if hasattr(Image, "Resampling"):
+    RESAMPLE_FILTER = Image.Resampling.LANCZOS
+else:
+    RESAMPLE_FILTER = Image.ANTIALIAS
+
+
 class Pi:
-
-    def __init__(self, inky):
+    def __init__(self, inky, config):
         self.inky = inky
-        self.display_size = inky.WIDTH * CONFIG['UPSCALE'], inky.HEIGHT * CONFIG['UPSCALE'] # Make this not dependent on UPSCALE
-        self.screen = PIL.Image.new('P', self.display_size, inky.WHITE)
-        self.last_updated = datetime.utcfromtimestamp(0)
-        
-        # plugin.name -> {plugin}
+        self.config = config
+        self.display_size = (
+            inky.WIDTH * config["UPSCALE"],
+            inky.HEIGHT * config["UPSCALE"],
+        )
+        self.screen = PIL.Image.new("P", self.display_size, inky.WHITE)
         self.plugins = {}
-        self.popups = deque()  
 
-    def register_plugin(self, plugin, position):
+    def register_plugin(self, plugin_class, position):
         try:
-            self.plugins[plugin.name] = plugin(position) # Instantiate it and save it in the map with the name
-            logging.info("Plugin {} Loaded - X: {} Y: {} Width: {} Height: {}".format(plugin.name, *position.get_border_box())) # Check if we can upack self params this way for position
+            plugin = plugin_class(position, self.config)
+            plugin.start()
+            self.plugins[plugin.name] = plugin
+            logger.info(
+                "Plugin %s loaded - X: %s Y: %s Width: %s Height: %s",
+                plugin.name,
+                *position.get_border_box()
+            )
             return True
-        except Exception as e:
-            logging.info(e)
-            logging.info(f"ERROR in registering plugin: {plugin.name}")
+        except Exception as exc:
+            logger.exception("Error while registering plugin %s", plugin_class.name)
             return False
-    
-    # Check if enought time has passed from last potential update. If so query the plugins
+
+    def stop_plugins(self):
+        for plugin in self.plugins.values():
+            plugin.stop()
+
     def maybe_update_and_refresh(self):
-        second_from_last_update = (datetime.now() - self.last_updated).total_seconds()
-        logging.info(f"{second_from_last_update}s Since last update")
-        if second_from_last_update >= UPDATE_FREQUENCY:
-            self.pool_plugins_and_maybe_refresh()
-            self.last_updated = datetime.now()
-            logging.info("Pooled plugins.")
+        logging.info("Checking plugin state...")
+        need_refresh = any(plugin.consume_dirty() for _, plugin in self._sorted_plugins())
+        popups = self.collect_and_clear_popups()
 
-    # Obtain fresh info data from plugins, and if any is new refresh the screen. 
-    def pool_plugins_and_maybe_refresh(self):
-        """
-        Pool all of the plugins to check if any of them has an update. (new Data or Popups)
-        If so trigger the refresh of the screen. 
-        This is done to minimize e-ink screen refresh as that can take up to a couple of seconds. 
-        """
-        need_refresh = False
-        logging.info("Pooling plugins...")
-        for idx, (name, plugin)  in enumerate(sorted(self.plugins.items(), key = lambda x : x[1].position.get_z_index())): 
-            logging.info(f"{idx + 1}/{len(self.plugins)} Pooling: {name}")
-            if plugin.check_and_store_potential_new_data():
-                need_refresh = True
-                popup = plugin.get_and_consume_popup()
-                if popup: self.popups.extend(popup)
-        
-        SECONDS_BETWEEN_POPUPS = 10
+        if need_refresh:
+            self.generate_and_refresh_screen()
 
-        if self.popups:
-            logging.info(f"N*{len(self.popups)} Popups found to process...")
-            self.generate_and_refresh_screen()
-            while self.popups:
-                popup = self.popups.popleft()
-                self.show_popup(popup)
-                time.sleep(SECONDS_BETWEEN_POPUPS)
-            
-        if need_refresh or self.popups:
-            # This also take care of removing the popups
-            self.generate_and_refresh_screen()
- 
+        for popup_text in popups:
+            self.show_popup(popup_text)
+            time.sleep(self.config["SECONDS_BETWEEN_POPUPS"])
+
+        if popups:
+            self.refresh_screen()
+
+    def collect_and_clear_popups(self):
+        pending_popups = []
+        for _, plugin in self._sorted_plugins():
+            pending_popups.extend(plugin.consume_popups())
+        return pending_popups
+
     def generate_and_refresh_screen(self):
         self.generate_new_screen()
         self.refresh_screen()
 
     def generate_new_screen(self):
-        """
-        Render a new Screen Image from all the Plugins. 
-        """
-        logging.info("Generating Screen")
-        self.screen = PIL.Image.new('P', self.screen.size, self.inky.WHITE) # Create new blank PIL Image with same size as previous one
-        for name, plugin in self.plugins.items():
-            logging.info(f"Generating {name} view...")
-            self.add_image(plugin.render(), plugin.position)
+        logger.info("Generating screen")
+        self.screen = PIL.Image.new("P", self.screen.size, self.inky.WHITE)
+        for name, plugin in self._sorted_plugins():
+            logger.info("Generating %s view...", name)
+            result = plugin.get_current_result()
+            self.add_image(plugin.render(result), plugin.position)
 
     def refresh_screen(self):
-        """
-        Update the actual E-Ink Screen with the latest Image generated
-        """
-        logging.info("Refreshing Screen")
-        to_display = self.screen.copy()
-        if (FLIP_VERTICALLY):
+        self.refresh_image(self.screen)
+
+    def refresh_image(self, image):
+        logger.info("Refreshing screen")
+        to_display = image.copy()
+        if FLIP_VERTICALLY:
             to_display = to_display.transpose(PIL.Image.ROTATE_180)
-        to_display.thumbnail((self.inky.WIDTH, self.inky.HEIGHT), Image.ANTIALIAS) # Scale it to the Inky display size
+        to_display.thumbnail((self.inky.WIDTH, self.inky.HEIGHT), RESAMPLE_FILTER)
         self.inky.set_image(to_display)
         self.inky.show()
 
     def show_popup(self, popup_text):
-        """
-        Generate and display in the middle of the Screen a new Popup based on Popup Text
-        """
-        logging.info(f"Processing Popup: {popup_text}")
-        popup = Popup([popup_text], (self.inky.WIDTH, self.inky.HEIGHT))
-        self.add_image(popup.render(), popup.position)
-        self.refresh_screen()
+        logger.info("Processing popup: %s", popup_text)
+        popup = Popup([popup_text], (self.inky.WIDTH, self.inky.HEIGHT), self.config)
+        popup_screen = self.screen.copy()
+        self.add_image(popup.render_popup(), popup.position, background=popup_screen)
+        self.refresh_image(popup_screen)
 
-    def add_image(self, img, position):
-        """
-        Add a PIL Image in a given position over the background.
-        """        
-        logging.info(f"Adding IMG - ({img.size}) in position {position.get_bounding_box()}")
-        background = self.screen
+    def add_image(self, img, position, background=None):
+        background = background if background is not None else self.screen
+        logger.info("Adding image (%s) in position %s", img.size, position.get_bounding_box())
         if position.border:
-            # Render a border as background
-            PIL.ImageDraw.Draw(background).rectangle(position.get_bounding_box(), fill = self.inky.WHITE)
-        background.paste(img, (position.get_content_box()[:2]))
+            PIL.ImageDraw.Draw(background).rectangle(
+                position.get_bounding_box(),
+                fill=self.inky.WHITE,
+            )
+        background.paste(img, position.get_content_box()[:2])
+        return background
+
+    def _sorted_plugins(self):
+        return sorted(self.plugins.items(), key=lambda item: item[1].position.get_z_index())
 
 
 class Popup(Plugin):
-
     name = "POPUP"
     width, height = 120, 35
     border_size = 2
 
-    def __init__(self, text, parent_size):
-        middle_x, middle_y = tuple(x // 2 for x in parent_size)
-        start_x, start_y = middle_x - (Popup.width // 2), middle_y - (Popup.height // 2)
-        centered_pos = Position(start_x, start_y, Popup.width, Popup.height, self.border_size, CONFIG['UPSCALE'])
+    def __init__(self, text, parent_size, config):
+        middle_x, middle_y = tuple(value // 2 for value in parent_size)
+        start_x = middle_x - (Popup.width // 2)
+        start_y = middle_y - (Popup.height // 2)
+        centered_pos = Position(
+            start_x,
+            start_y,
+            Popup.width,
+            Popup.height,
+            self.border_size,
+            config["UPSCALE"],
+        )
+        super(Popup, self).__init__(centered_pos, config)
+        self.text = text
 
-        super(Popup, self).__init__(centered_pos)
-
-        self.position = centered_pos
-        self.last_data = text
+    def render_popup(self):
+        return self.render_lines(self.text)
