@@ -8,6 +8,7 @@ import time
 import PIL
 from PIL import ImageDraw, ImageFont
 
+from display_palette import new_palette_image
 from .plugin_result import PluginResult, PluginStatus
 
 try:
@@ -32,7 +33,7 @@ class Plugin:
     animation_interval = None
     required_config_keys = ()
 
-    TEXT_COLOR, TEXT_BACKGROUND_COLOR = 0, 1
+    TEXT_COLOR, TEXT_BACKGROUND_COLOR = 1, 0
 
     def __init__(self, position, config):
         self.position = position
@@ -131,8 +132,7 @@ class Plugin:
     def render_lines(self, lines, fit_mode=FitMode.NOTHING, font_size=None):
         offset_left, curr_height = 3, 3
         _, _, max_width, max_height = self.position.get_content_box()
-        text_image = PIL.Image.new(
-            "P",
+        text_image = new_palette_image(
             (max_width, max_height),
             Plugin.TEXT_BACKGROUND_COLOR,
         )

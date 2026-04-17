@@ -1,6 +1,9 @@
 __pycache__/
 .pytest_cache/
 .plugin_cache/
+.tmp-manual-tests/
+.tmp-pytest/
+.tmp-pytest-run/
 credentials.json
 token.pickle
 config.json

@@ -43,3 +43,6 @@ def test_render_sample_timestamp_only(tmp_path):
     pi.screen.save(output_path)
 
     assert output_path.exists()
+    histogram = pi.screen.histogram()
+    assert histogram[0] > 0
+    assert histogram[1] > 0

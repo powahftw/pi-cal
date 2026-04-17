@@ -1,6 +1,7 @@
 import PIL
 from PIL import Image, ImageSequence
 
+from display_palette import apply_display_palette, new_palette_image
 from .plugin import Plugin
 from .plugin_result import PluginResult
 
@@ -30,10 +31,10 @@ class ImagePlugin(Plugin):
         frame = image.copy()
         frame.thumbnail((max_width, max_height), Image.Resampling.NEAREST)
 
-        canvas = PIL.Image.new("P", (max_width, max_height), self.TEXT_BACKGROUND_COLOR)
+        canvas = new_palette_image((max_width, max_height), self.TEXT_BACKGROUND_COLOR)
         left = (max_width - frame.width) // 2
         top = (max_height - frame.height) // 2
-        canvas.paste(frame.convert("P"), (left, top))
+        canvas.paste(apply_display_palette(frame.convert("P")), (left, top))
         return canvas
 
 
@@ -120,7 +121,7 @@ class PixelArtPlugin(Plugin):
         pixel_size = max(1, int(self.pixel_scale * self.config["UPSCALE"]))
         art_height = len(pixels) * pixel_size
         art_width = max(len(row) for row in pixels) * pixel_size
-        canvas = PIL.Image.new("P", (max_width, max_height), self.TEXT_BACKGROUND_COLOR)
+        canvas = new_palette_image((max_width, max_height), self.TEXT_BACKGROUND_COLOR)
         draw = PIL.ImageDraw.Draw(canvas)
         left = max((max_width - art_width) // 2, 0)
         top = max((max_height - art_height) // 2, 0)

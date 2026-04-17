@@ -20,18 +20,26 @@ def make_config(tmp_path):
         "SECONDS_BETWEEN_POPUPS": 1,
         "PLUGIN_CACHE_DIR": str(tmp_path),
         "PUBLIBIKE_STATION_ID": 568,
+        "PUBLIBIKE_STATION_SOURCE": "publibike",
         "PUBLIBIKE_LOW_THRESHOLD": 3,
     }
 
 
 def test_publibike_counts_bikes_and_fires_threshold_popup_once(monkeypatch, tmp_path):
     station_payload = {
-        "name": "Bern Bahnhof",
-        "state": {"id": 1, "name": "Active"},
-        "vehicles": [
-            {"type": {"id": 1, "name": "Bike"}},
-            {"type": {"id": 2, "name": "E-Bike"}},
-        ],
+        "publibike": {
+            "stations": [
+                {
+                    "id": 568,
+                    "name": "Bern Bahnhof",
+                    "state": {"id": 1, "name": "Active"},
+                    "vehicles": [
+                        {"type": {"id": 1, "name": "Bike"}},
+                        {"type": {"id": 2, "name": "E-Bike"}},
+                    ],
+                }
+            ]
+        }
     }
 
     monkeypatch.setattr(
@@ -50,3 +58,6 @@ def test_publibike_counts_bikes_and_fires_threshold_popup_once(monkeypatch, tmp_
 
     image = plugin.render(first)
     assert image.size == (90, 30)
+    histogram = image.histogram()
+    assert histogram[0] > 0
+    assert histogram[1] > 0

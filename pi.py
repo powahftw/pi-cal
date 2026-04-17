@@ -4,6 +4,7 @@ import time
 import PIL
 from PIL import Image
 
+from display_palette import apply_display_palette, new_palette_image
 from plugins.plugin import Plugin
 from position import Position
 
@@ -25,7 +26,7 @@ class Pi:
             inky.WIDTH * config["UPSCALE"],
             inky.HEIGHT * config["UPSCALE"],
         )
-        self.screen = PIL.Image.new("P", self.display_size, inky.WHITE)
+        self.screen = new_palette_image(self.display_size, inky.WHITE)
         self.plugins = {}
 
     def register_plugin(self, plugin_class, position):
@@ -77,7 +78,7 @@ class Pi:
 
     def generate_new_screen(self):
         logger.info("Generating screen")
-        self.screen = PIL.Image.new("P", self.screen.size, self.inky.WHITE)
+        self.screen = new_palette_image(self.screen.size, self.inky.WHITE)
         for name, plugin in self._sorted_plugins():
             logger.info("Generating %s view...", name)
             result = plugin.get_current_result()
@@ -88,7 +89,7 @@ class Pi:
 
     def refresh_image(self, image):
         logger.info("Refreshing screen")
-        to_display = image.copy()
+        to_display = apply_display_palette(image.copy())
         if FLIP_VERTICALLY:
             to_display = to_display.transpose(PIL.Image.ROTATE_180)
         to_display.thumbnail((self.inky.WIDTH, self.inky.HEIGHT), RESAMPLE_FILTER)
