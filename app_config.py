@@ -15,9 +15,7 @@ DEFAULT_CONFIG = {
 
 def load_config(path="config.json"):
     with open(path, "r", encoding="utf-8") as config_file:
-        loaded_config = json.load(config_file)
-
-    return validate_config(loaded_config)
+        return json.load(config_file)
 
 
 def validate_config(config, plugin_classes=()):
@@ -64,6 +62,27 @@ def _validate_base_config(config):
     plugin_layout = config.get("PLUGIN_LAYOUT")
     if plugin_layout is not None and not isinstance(plugin_layout, dict):
         raise ValueError("PLUGIN_LAYOUT must be a mapping of plugin aliases to layout specs")
+    if isinstance(plugin_layout, dict):
+        for alias, layout in plugin_layout.items():
+            if not isinstance(alias, str) or not alias.strip():
+                raise ValueError("PLUGIN_LAYOUT keys must be non-empty plugin aliases")
+            if not isinstance(layout, dict):
+                raise ValueError("PLUGIN_LAYOUT entries must be mappings")
+            required_layout_keys = {"x", "y"}
+            missing_layout_keys = required_layout_keys - set(layout.keys())
+            if missing_layout_keys:
+                raise ValueError(
+                    "PLUGIN_LAYOUT for {} is missing keys: {}".format(
+                        alias,
+                        ", ".join(sorted(missing_layout_keys)),
+                    )
+                )
+            for key in ("x", "y"):
+                value = layout.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        "PLUGIN_LAYOUT {}.{} must be a non-empty string".format(alias, key)
+                    )
 
     remote_url = config.get("REMOTE_CONFIG_URL")
     if remote_url is not None and (not isinstance(remote_url, str) or not remote_url.strip()):

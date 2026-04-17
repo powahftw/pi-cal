@@ -22,9 +22,9 @@ def make_config(tmp_path):
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
         "PLUGIN_CACHE_DIR": str(tmp_path),
-        "WEATHER_LATITUDE": 46.948,
-        "WEATHER_LONGITUDE": 7.447,
-        "WEATHER_TIMEZONE": "Europe/Zurich",
+        "WEATHER_LATITUDE": 12.34,
+        "WEATHER_LONGITUDE": 56.78,
+        "WEATHER_TIMEZONE": "UTC",
     }
 
 
@@ -38,7 +38,11 @@ def test_weather_groups_bad_windows_and_fires_popup_once(monkeypatch, tmp_path):
     forecast_codes = [61, 61, 0, 0]
 
     payload = {
-        "current": {"temperature_2m": 14.2, "weather_code": 2},
+        "current": {
+            "time": now.isoformat(timespec="minutes"),
+            "temperature_2m": 14.2,
+            "weather_code": 2,
+        },
         "minutely_15": {
             "time": forecast_times,
             "weather_code": forecast_codes,

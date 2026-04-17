@@ -19,7 +19,7 @@ def make_config(tmp_path):
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
         "PLUGIN_CACHE_DIR": str(tmp_path),
-        "PUBLIBIKE_STATION_ID": 568,
+        "PUBLIBIKE_STATION_ID": 1234,
         "PUBLIBIKE_STATION_SOURCE": "publibike",
         "PUBLIBIKE_LOW_THRESHOLD": 3,
     }
@@ -30,8 +30,8 @@ def test_publibike_counts_bikes_and_fires_threshold_popup_once(monkeypatch, tmp_
         "publibike": {
             "stations": [
                 {
-                    "id": 568,
-                    "name": "Bern Bahnhof",
+                    "id": 1234,
+                    "name": "Example Station",
                     "state": {"id": 1, "name": "Active"},
                     "vehicles": [
                         {"type": {"id": 1, "name": "Bike"}},
@@ -53,7 +53,7 @@ def test_publibike_counts_bikes_and_fires_threshold_popup_once(monkeypatch, tmp_
 
     assert first.payload["bikes"] == 1
     assert first.payload["ebikes"] == 1
-    assert first.popups == ["PubliBike low: 2 total at Bern Bahnhof"]
+    assert first.popups == ["PubliBike low: 2 total at Example Station"]
     assert second.popups == []
 
     image = plugin.render(first)

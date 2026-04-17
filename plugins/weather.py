@@ -1,4 +1,5 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -87,11 +88,12 @@ class Weather(Plugin):
         current = data["current"]
         current_code = int(current["weather_code"])
         current_temperature = round(current["temperature_2m"])
+        now = _resolve_now(current.get("time"), self.timezone)
         windows = _group_bad_weather_windows(
             data["minutely_15"]["time"],
             data["minutely_15"]["weather_code"],
         )
-        popups = self._build_popups(windows)
+        popups = self._build_popups(windows, now)
         next_window = windows[0] if windows else None
 
         lines = [
@@ -105,8 +107,7 @@ class Weather(Plugin):
         }
         return PluginResult(lines=lines, popups=popups, payload=payload)
 
-    def _build_popups(self, windows):
-        now = datetime.now()
+    def _build_popups(self, windows, now):
         fresh_keys = set()
         popups = []
 
@@ -200,3 +201,19 @@ def _require_number(config, key):
     value = config.get(key)
     if not isinstance(value, (int, float)):
         raise ValueError("{} must be a number".format(key))
+
+
+def _resolve_now(current_time, timezone_name):
+    if isinstance(current_time, str):
+        try:
+            return datetime.fromisoformat(current_time)
+        except ValueError:
+            pass
+
+    if timezone_name and timezone_name != "auto":
+        try:
+            return datetime.now(ZoneInfo(timezone_name)).replace(tzinfo=None)
+        except Exception:
+            pass
+
+    return datetime.now()
