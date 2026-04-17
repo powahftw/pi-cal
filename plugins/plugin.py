@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import threading
+import time
 
 import PIL
 from PIL import ImageDraw, ImageFont
@@ -28,6 +29,7 @@ class Plugin:
     name = "UNNAMED"
     fetch_timeout = 30
     fetch_interval = None
+    animation_interval = None
     required_config_keys = ()
 
     TEXT_COLOR, TEXT_BACKGROUND_COLOR = 0, 1
@@ -45,6 +47,7 @@ class Plugin:
         self._pending_popups = []
         self._dirty = True
         self._backoff_seconds = 0
+        self._next_animation_time = None
         self._result = self._load_persisted_result() or PluginResult(
             lines=["Loading..."],
             status=PluginStatus.LOADING,
@@ -59,19 +62,11 @@ class Plugin:
 
     def render(self, result):
         if result.status == PluginStatus.ERROR:
-            lines = [self.name, self._shorten(result.error_message or "unknown error")]
+            image = self.render_error(result)
         elif result.status == PluginStatus.LOADING:
-            lines = list(result.lines or ["Loading..."])
-        elif result.status == PluginStatus.STALE:
-            lines = list(result.lines)
-            if lines:
-                lines[0] = "! {}".format(lines[0])
-            else:
-                lines = ["! stale"]
+            image = self.render_loading(result)
         else:
-            lines = list(result.lines)
-
-        image = self.render_lines(lines)
+            image = self.render_content(result)
         self._draw_status_indicator(image, result.status)
         return image
 
@@ -103,9 +98,35 @@ class Plugin:
 
     def consume_dirty(self):
         with self._lock:
+            self._advance_animation_if_due_locked()
             is_dirty = self._dirty
             self._dirty = False
             return is_dirty
+
+    def render_loading(self, result):
+        return self.render_lines(list(result.lines or ["Loading..."]))
+
+    def render_error(self, result):
+        lines = [self.name, self._shorten(result.error_message or "unknown error")]
+        return self.render_lines(lines)
+
+    def render_content(self, result):
+        lines = list(result.lines)
+        if result.status == PluginStatus.STALE:
+            if lines:
+                lines[0] = "! {}".format(lines[0])
+            else:
+                lines = ["! stale"]
+        return self.render_lines(lines)
+
+    def should_animate(self, result):
+        return result.is_displayable() and self.next_animation_interval(result) is not None
+
+    def next_animation_interval(self, result):
+        return self.animation_interval
+
+    def advance_animation(self, result):
+        return False
 
     def render_lines(self, lines, fit_mode=FitMode.NOTHING, font_size=None):
         offset_left, curr_height = 3, 3
@@ -202,11 +223,16 @@ class Plugin:
         with self._lock:
             current = self._result
             if current.lines and current.lines != ["Loading..."]:
-                stale_result = PluginResult(lines=list(current.lines), status=PluginStatus.STALE)
+                stale_result = PluginResult(
+                    lines=list(current.lines),
+                    status=PluginStatus.STALE,
+                    payload=dict(current.payload),
+                )
             else:
                 stale_result = PluginResult(
                     lines=list(current.lines or ["Loading..."]),
                     status=PluginStatus.LOADING,
+                    payload=dict(current.payload),
                 )
             self._update_result_locked(stale_result)
 
@@ -219,6 +245,7 @@ class Plugin:
                 lines=lines,
                 status=PluginStatus.ERROR,
                 error_message=str(error),
+                payload=dict(self._result.payload),
             )
             self._update_result_locked(error_result)
 
@@ -253,6 +280,7 @@ class Plugin:
             popups=[str(popup) for popup in result.popups],
             status=result.status,
             error_message=result.error_message,
+            payload=dict(result.payload or {}),
         )
 
     def fetch_interval_seconds(self):
@@ -314,8 +342,14 @@ class Plugin:
         try:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
             with open(cache_path, "w", encoding="utf-8") as cache_file:
-                json.dump({"lines": result.lines}, cache_file)
-        except OSError as exc:
+                json.dump(
+                    {
+                        "lines": result.lines,
+                        "payload": result.payload,
+                    },
+                    cache_file,
+                )
+        except (OSError, TypeError) as exc:
             logger.warning("[%s] failed to persist cached result: %s", self.name, exc)
 
     def _load_persisted_result(self):
@@ -334,9 +368,14 @@ class Plugin:
         if not isinstance(lines, list):
             return None
 
+        payload = persisted.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+
         return PluginResult(
             lines=[str(line) for line in lines],
             status=PluginStatus.STALE,
+            payload=payload,
         )
 
     def _cache_path(self):
@@ -345,7 +384,12 @@ class Plugin:
         return os.path.join(self.config["PLUGIN_CACHE_DIR"], filename)
 
     def _result_signature(self, result):
-        return (tuple(result.lines), result.status, result.error_message)
+        return (
+            tuple(result.lines),
+            result.status,
+            result.error_message,
+            self._payload_signature(result.payload),
+        )
 
     def _shorten(self, value, limit=24):
         if len(value) <= limit:
@@ -371,3 +415,33 @@ class Plugin:
             left, top, right, bottom = font.getbbox(text)
             return right - left, bottom - top
         return font.getsize(text)
+
+    def _payload_signature(self, payload):
+        return json.dumps(payload, sort_keys=True, default=str)
+
+    def _advance_animation_if_due_locked(self):
+        interval = self.next_animation_interval(self._result)
+        if not interval or interval <= 0:
+            self._next_animation_time = None
+            return
+
+        now = time.monotonic()
+        if self._next_animation_time is None:
+            self._next_animation_time = now + interval
+            return
+
+        if not self.should_animate(self._result):
+            self._next_animation_time = now + interval
+            return
+
+        advanced = False
+        while self._next_animation_time is not None and now >= self._next_animation_time:
+            advanced = self.advance_animation(self._result) or advanced
+            next_interval = self.next_animation_interval(self._result)
+            if not next_interval or next_interval <= 0:
+                self._next_animation_time = None
+            else:
+                self._next_animation_time += next_interval
+
+        if advanced:
+            self._dirty = True

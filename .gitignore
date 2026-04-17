@@ -1,9 +1,12 @@
 __pycache__/
+.pytest_cache/
+.plugin_cache/
 credentials.json
 token.pickle
 config.json
 fonts/
-img/
+img/*
 !img/demo.jpg
+!img/sample-timestamp-only.png
 info.log
 tmp.png

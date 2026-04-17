@@ -1,0 +1,37 @@
+{
+  "UPSCALE": 2,
+  "SECONDS_BETWEEN_CHECKING_UPDATES": 10,
+  "SECONDS_BETWEEN_POPUPS": 10,
+  "PLUGIN_CACHE_DIR": ".plugin_cache",
+  "ENABLED_PLUGINS": [
+    "calendar",
+    "timestamp",
+    "weather",
+    "publibike"
+  ],
+  "CAL_TO_USE": [
+    "Primary"
+  ],
+  "WEATHER_LATITUDE": 46.948,
+  "WEATHER_LONGITUDE": 7.447,
+  "WEATHER_TIMEZONE": "Europe/Zurich",
+  "PUBLIBIKE_STATION_ID": 568,
+  "PUBLIBIKE_LOW_THRESHOLD": 2,
+  "REMOTE_CONFIG_URL": "",
+  "REMOTE_CONFIG_INTERVAL": 300,
+  "REMOTE_CONFIG_MIN_UPTIME": 30,
+  "REMOTE_CONFIG_GIST_FILE": "config.json",
+  "REMOTE_CONFIG_GITHUB_TOKEN_ENV": "PI_CAL_GITHUB_TOKEN",
+  "PLUGIN_LAYOUT": {
+    "weather": {
+      "x": "FIRST_4",
+      "y": "FROM_3_TO_4",
+      "border": 1
+    },
+    "publibike": {
+      "x": "LAST_6",
+      "y": "FROM_3_TO_4",
+      "border": 1
+    }
+  }
+}

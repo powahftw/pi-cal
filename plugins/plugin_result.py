@@ -1,6 +1,7 @@
+from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 class PluginStatus(Enum):
@@ -16,6 +17,7 @@ class PluginResult:
     popups: List[str] = field(default_factory=list)
     status: PluginStatus = PluginStatus.OK
     error_message: Optional[str] = None
+    payload: Dict[str, Any] = field(default_factory=dict)
 
     def is_displayable(self):
         return self.status in (PluginStatus.OK, PluginStatus.STALE)
@@ -27,6 +29,7 @@ class PluginResult:
             popups=list(cloned_popups),
             status=self.status,
             error_message=self.error_message,
+            payload=deepcopy(self.payload),
         )
 
     def without_popups(self):

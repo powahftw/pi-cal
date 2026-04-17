@@ -49,7 +49,10 @@ class Pi:
 
     def maybe_update_and_refresh(self):
         logging.info("Checking plugin state...")
-        need_refresh = any(plugin.consume_dirty() for _, plugin in self._sorted_plugins())
+        need_refresh = False
+        for _, plugin in self._sorted_plugins():
+            if plugin.consume_dirty():
+                need_refresh = True
         popups = self.collect_and_clear_popups()
 
         if need_refresh:
