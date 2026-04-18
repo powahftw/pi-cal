@@ -33,8 +33,6 @@ def test_remote_config_writes_file_and_requests_restart(tmp_path):
             "REMOTE_CONFIG_URL": "https://example.com/config.json",
             "REMOTE_CONFIG_INTERVAL": 60,
             "REMOTE_CONFIG_MIN_UPTIME": 0,
-            "REMOTE_CONFIG_GIST_FILE": "config.json",
-            "REMOTE_CONFIG_GITHUB_TOKEN_ENV": "PI_CAL_GITHUB_TOKEN",
             "REMOTE_CONFIG_TIMEOUT": 5,
         },
         config_path=str(config_path),

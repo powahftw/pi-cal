@@ -11,6 +11,8 @@ import requests
 logger = logging.getLogger(__name__)
 GITHUB_GIST_API = "https://api.github.com/gists/{}"
 GIST_ID_PATTERN = re.compile(r"([0-9a-f]{20,})", re.IGNORECASE)
+_DEFAULT_GIST_FILE = "config.json"
+_DEFAULT_TOKEN_ENV = "PI_CAL_GITHUB_TOKEN"
 
 
 class RemoteConfigWatcher:
@@ -22,8 +24,8 @@ class RemoteConfigWatcher:
         self.remote_source = (config.get("REMOTE_CONFIG_URL") or "").strip()
         self.interval = config.get("REMOTE_CONFIG_INTERVAL", 300)
         self.min_uptime = config.get("REMOTE_CONFIG_MIN_UPTIME", 30)
-        self.gist_file = config.get("REMOTE_CONFIG_GIST_FILE", "config.json")
-        self.github_token_env = config.get("REMOTE_CONFIG_GITHUB_TOKEN_ENV", "PI_CAL_GITHUB_TOKEN")
+        self.gist_file = _DEFAULT_GIST_FILE
+        self.github_token_env = _DEFAULT_TOKEN_ENV
         self.timeout = config.get("REMOTE_CONFIG_TIMEOUT", 15)
         self._stop_event = threading.Event()
         self._thread = None

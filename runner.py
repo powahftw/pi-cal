@@ -104,7 +104,7 @@ def main():
     running = True
     restart_requested = threading.Event()
 
-    for alias in resolve_enabled_plugin_aliases(config):
+    for alias in config["ENABLED_PLUGINS"]:
         pi.register_plugin(PLUGIN_REGISTRY[alias], build_position(config, alias))
 
     watcher = RemoteConfigWatcher(

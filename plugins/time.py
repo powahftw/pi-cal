@@ -4,7 +4,7 @@ from datetime import datetime
 from .plugin_result import PluginResult
 
 
-logging = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 class Time(Plugin):
     name = "TIME"
@@ -13,5 +13,5 @@ class Time(Plugin):
     def fetch(self):
         now = datetime.now()
         current_time = f"{now.hour}:{now.minute:02}"
-        logging.info(f"Current time is {current_time}")
+        logger.info("Current time is %s", current_time)
         return PluginResult(lines=[current_time])

@@ -179,7 +179,7 @@ class Plugin:
 
         if active_fetch and active_fetch.is_alive():
             logger.warning("[%s] previous fetch still running; keeping stale data", self.name)
-            self._mark_stale_locked()
+            self._mark_stale()
             return self.get_current_result().status
 
         result_box = []
@@ -199,7 +199,7 @@ class Plugin:
 
         if worker.is_alive():
             logger.warning("[%s] fetch() timed out after %ss", self.name, self.fetch_timeout)
-            self._mark_stale_locked()
+            self._mark_stale()
             return self.get_current_result().status
 
         with self._lock:
@@ -219,7 +219,7 @@ class Plugin:
 
         return self.get_current_result().status
 
-    def _mark_stale_locked(self):
+    def _mark_stale(self):
         with self._lock:
             current = self._result
             if current.lines and current.lines != ["Loading..."]:

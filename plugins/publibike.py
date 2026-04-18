@@ -49,7 +49,7 @@ class PubliBike(Plugin):
         station = self._find_station(response.json())
 
         if self.station_source == SOURCE_VELOSPOT:
-            station_name = _shorten(
+            station_name = self._shorten(
                 station.get("station_name") or "Station {}".format(self.station_id),
                 18,
             )
@@ -59,7 +59,10 @@ class PubliBike(Plugin):
             state_id = 1 if state_name == "Active" else 0
         else:
             state = station.get("state") or {}
-            station_name = _shorten(station.get("name") or "Station {}".format(self.station_id), 18)
+            station_name = self._shorten(
+                station.get("name") or "Station {}".format(self.station_id),
+                18,
+            )
             vehicles = station.get("vehicles") or []
             ebikes = sum(1 for vehicle in vehicles if _is_ebike(vehicle))
             bikes = len(vehicles) - ebikes
@@ -164,12 +167,6 @@ class PubliBike(Plugin):
             outline=self.TEXT_COLOR,
             fill=self.TEXT_COLOR,
         )
-
-
-def _shorten(text, max_length):
-    if len(text) <= max_length:
-        return text
-    return text[: max_length - 2] + ".."
 
 
 def _to_int(value):

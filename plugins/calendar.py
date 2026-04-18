@@ -1,4 +1,3 @@
-import json
 from .plugin import Plugin
 import os
 import pickle
@@ -8,7 +7,7 @@ from datetime import datetime
 import logging
 from .plugin_result import PluginResult
 
-logging = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 class Calendar(Plugin):
     name = "CALENDAR"
@@ -28,9 +27,9 @@ class Calendar(Plugin):
         self.service = None
 
     def fetch(self):
-        service = self._get_service()
+        self._get_service()
         calendars = self.obtain_interesting_calendar()
-        events = self.obtain_and_merge_events(calendars, service)
+        events = self.obtain_and_merge_events(calendars)
         return PluginResult(
             lines=self.get_events(events),
             popups=self.starting_soon_events(events),
@@ -50,7 +49,7 @@ class Calendar(Plugin):
         non_all_day_events = [event for event in events if not is_all_day(event)]
         
         if not non_all_day_events:
-            logging.info('No upcoming non-all-day-events found.')
+            logger.info('No upcoming non-all-day-events found.')
             return []
         
         return [format_event(event) for event in non_all_day_events[:limit]]
@@ -66,7 +65,7 @@ class Calendar(Plugin):
                 res.append(calendar_list_entry['id'])
         return res
     
-    def obtain_and_merge_events(self, calendars, service):
+    def obtain_and_merge_events(self, calendars):
         """
         Obtain events from differents calendars and merge them togheter, sorted by start_time.
         """
@@ -75,7 +74,7 @@ class Calendar(Plugin):
         max_tz = (now + timedelta(2)).isoformat() + 'Z'
         res_events = []
         for calendar in calendars:
-            events_result = service.events().list(maxResults = 10,
+            events_result = self.service.events().list(maxResults = 10,
                                          calendarId = calendar,
                                          timeMin = now_tz,
                                          timeMax = max_tz,
@@ -83,8 +82,6 @@ class Calendar(Plugin):
                                          orderBy = 'startTime').execute()
             events = events_result.get('items', [])
             res_events.extend(events)
-            for event in events:
-                if 'start' not in event: json.dumps(event, indent = 4)
         res_events.sort(key = lambda event: ambiguous_time_to_unix(event['start']))
         return res_events
 
@@ -113,7 +110,7 @@ class Calendar(Plugin):
                 creds = flow.run_local_server(port=0)
             with open('token.pickle', 'wb') as token:
                 pickle.dump(creds, token)
-        logging.info("Service connection established for CALENDAR PLUGIN")
+        logger.info("Service connection established for CALENDAR PLUGIN")
         return build('calendar', 'v3', credentials=creds)
 
 ### Helpers function
@@ -124,7 +121,7 @@ def format_event(event):
     eg: 14:10 : Meeting X, 10m LEFT : Meeting
     """
     if is_event_ongoing(event):
-        return f"{format_duration(event['end'])} LEFT : {event['summary']}"
+        return f"{format_duration(time_delta_from_now(event['end']))} LEFT : {event['summary']}"
     else:
         formatted_time = datetime.utcfromtimestamp(ambiguous_time_to_unix(event['start'])).strftime('%H:%M')
         return f"{formatted_time} : {event['summary']}"

@@ -8,8 +8,6 @@ DEFAULT_CONFIG = {
     "PLUGIN_CACHE_DIR": ".plugin_cache",
     "REMOTE_CONFIG_INTERVAL": 300,
     "REMOTE_CONFIG_MIN_UPTIME": 30,
-    "REMOTE_CONFIG_GIST_FILE": "config.json",
-    "REMOTE_CONFIG_GITHUB_TOKEN_ENV": "PI_CAL_GITHUB_TOKEN",
 }
 
 
@@ -77,24 +75,10 @@ def _validate_base_config(config):
                         ", ".join(sorted(missing_layout_keys)),
                     )
                 )
-            for key in ("x", "y"):
-                value = layout.get(key)
-                if not isinstance(value, str) or not value.strip():
-                    raise ValueError(
-                        "PLUGIN_LAYOUT {}.{} must be a non-empty string".format(alias, key)
-                    )
 
     remote_url = config.get("REMOTE_CONFIG_URL")
     if remote_url is not None and (not isinstance(remote_url, str) or not remote_url.strip()):
         raise ValueError("REMOTE_CONFIG_URL must be a non-empty string when provided")
-
-    gist_file = config.get("REMOTE_CONFIG_GIST_FILE")
-    if not isinstance(gist_file, str) or not gist_file.strip():
-        raise ValueError("REMOTE_CONFIG_GIST_FILE must be a non-empty string")
-
-    token_env = config.get("REMOTE_CONFIG_GITHUB_TOKEN_ENV")
-    if not isinstance(token_env, str) or not token_env.strip():
-        raise ValueError("REMOTE_CONFIG_GITHUB_TOKEN_ENV must be a non-empty string")
 
 
 def _require_positive_int(config, key):
