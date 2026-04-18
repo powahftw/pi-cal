@@ -1,18 +1,15 @@
 from .plugin import Plugin
-import logging
-import json 
-
-logging = logging.getLogger(__name__)
-CONFIG = json.load(open("config.json"))
+from .plugin_result import PluginResult
 
 class LogReader(Plugin):
-
     name = "LOG READER"
-    LOG_FILE_PATH = CONFIG["LOG_PATH"]
+    fetch_interval = 15
 
-    def __init__(self, position):
-        Plugin.__init__(self, position)
+    def __init__(self, position, config):
+        super(LogReader, self).__init__(position, config)
+        self.log_file_path = config["LOG_PATH"]
 
-    def update(self):
-        with open(LogReader.LOG_FILE_PATH, 'r') as f:
-            return [f.read().splitlines()[-1]], None
+    def fetch(self):
+        with open(self.log_file_path, "r", encoding="utf-8") as log_file:
+            lines = log_file.read().splitlines()
+        return PluginResult(lines=[lines[-1] if lines else "(empty log)"])

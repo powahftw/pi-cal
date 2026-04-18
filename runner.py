@@ -1,19 +1,24 @@
+import logging
+import os
+import signal
+import sys
+import time
+import uuid
+
+from app_config import load_config, validate_config
 from pi import Pi
 from plugins.calendar import Calendar
-from plugins.timestamp import Timestamp
-from plugins.time import Time
-from plugins.memused import MemUsed
 from plugins.logreader import LogReader
+from plugins.memused import MemUsed
+from plugins.publibike import PubliBike
+from plugins.time import Time
+from plugins.timestamp import Timestamp
+from plugins.weather import Weather
 from position import Position
-import json
-import uuid
-import logging
-import time
 
 logger = logging.getLogger(__name__)
-CONFIG = json.load(open("config.json"))
 
-RUNNING_ON_PI = False
+RUNNING_ON_PI = os.getenv("PI_CAL_RUNNING_ON_PI", "").lower() in {"1", "true", "yes"}
 if RUNNING_ON_PI:
     from inky import InkyPHAT
 else:
@@ -36,25 +41,86 @@ else:
 
 # 212x104 
 
-if __name__ == "__main__":
-    logging.basicConfig(filename='info.log', filemode='w', level = logging.DEBUG)
-    inky = InkyPHAT('black') if RUNNING_ON_PI else InkyMock()
-    pi = Pi(inky)
-    # 10 x 6 GRID
-    upscale = CONFIG["UPSCALE"]
-    TOP_HALF = Position.grid_to_pixels("FIRST_10", "FIRST_3", border = 1, upscale = upscale)
-    BOTTOM = Position.grid_to_pixels("LAST_10", "LAST_2", border= 1, upscale = upscale)
-    # BOTTOM_LEFT = Position.grid_to_pixels("FIRST_4", "LAST_2", border = 1, upscale = upscale)
-    MIDDLE_LEFT = Position.grid_to_pixels("FIRST_4", "FROM_3_TO_4", border = 1, upscale = upscale)
-    
-    pi.register_plugin(Calendar, TOP_HALF)
-    pi.register_plugin(Timestamp, BOTTOM)
-    # pi.register_plugin(Time, BOTTOM_LEFT)
-    pi.register_plugin(MemUsed, MIDDLE_LEFT)
-    # pi.register_plugin(LogReader, MIDDLE_RIGHT)
+PLUGIN_REGISTRY = {
+    "calendar": Calendar,
+    "timestamp": Timestamp,
+    "time": Time,
+    "memused": MemUsed,
+    "logreader": LogReader,
+    "weather": Weather,
+    "publibike": PubliBike,
+}
 
+DEFAULT_LAYOUTS = {
+    "calendar": {"x": "FIRST_10", "y": "FIRST_3", "border": 1},
+    "timestamp": {"x": "LAST_10", "y": "LAST_2", "border": 1},
+    "time": {"x": "FIRST_4", "y": "LAST_2", "border": 1},
+    "memused": {"x": "FIRST_4", "y": "FROM_3_TO_4", "border": 1},
+    "weather": {"x": "FIRST_4", "y": "FROM_3_TO_4", "border": 1},
+    "publibike": {"x": "LAST_6", "y": "FROM_3_TO_4", "border": 1},
+    "logreader": {"x": "LAST_6", "y": "FROM_3_TO_4", "border": 1},
+}
+
+
+def build_validated_config(raw_config):
+    resolve_enabled_plugin_aliases(raw_config)
+    return validate_config(raw_config)
+
+
+def resolve_enabled_plugin_aliases(config):
+    aliases = list(config.get("ENABLED_PLUGINS", []))
+    unknown = [alias for alias in aliases if alias not in PLUGIN_REGISTRY]
+    if unknown:
+        raise ValueError("Unknown plugin aliases in ENABLED_PLUGINS: {}".format(", ".join(unknown)))
+    return aliases
+
+
+def build_position(config, alias):
+    layout = dict(DEFAULT_LAYOUTS[alias])
+    overrides = (config.get("PLUGIN_LAYOUT") or {}).get(alias, {})
+    if overrides:
+        layout.update(overrides)
+    return Position.grid_to_pixels(
+        layout["x"],
+        layout["y"],
+        border=layout.get("border", 1),
+        upscale=config["UPSCALE"],
+        z_index=layout.get("z_index", 0),
+    )
+
+
+def main():
+    logging.basicConfig(filename='info.log', filemode='w', level = logging.DEBUG)
+    config_path = os.getenv("PI_CAL_CONFIG_PATH", "config.json")
+    config = build_validated_config(load_config(config_path))
+
+    inky = InkyPHAT('black') if RUNNING_ON_PI else InkyMock()
+    pi = Pi(inky, config)
     running = True
-    while (running):
-        logging.info(f"Checking Updates")
-        pi.maybe_update_and_refresh()
-        time.sleep(CONFIG["SECONDS_BETWEEN_CHECKING_UPDATES"])
+
+    for alias in config["ENABLED_PLUGINS"]:
+        pi.register_plugin(PLUGIN_REGISTRY[alias], build_position(config, alias))
+    pi.show_loading_screen()
+
+    def shutdown(signum, frame):
+        nonlocal running
+        logger.info("Shutting down on signal %s", signum)
+        running = False
+
+    signal.signal(signal.SIGINT, shutdown)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, shutdown)
+
+    try:
+        while running:
+            logging.info("Checking updates")
+            pi.maybe_update_and_refresh()
+            time.sleep(config["SECONDS_BETWEEN_CHECKING_UPDATES"])
+    finally:
+        pi.stop_plugins()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,32 @@
+{
+  "UPSCALE": 2,
+  "SECONDS_BETWEEN_CHECKING_UPDATES": 10,
+  "SECONDS_BETWEEN_POPUPS": 10,
+  "ENABLED_PLUGINS": [
+    "calendar",
+    "timestamp",
+    "weather",
+    "publibike"
+  ],
+  "CAL_TO_USE": [
+    "YOUR_CALENDAR_NAME"
+  ],
+  "WEATHER_LATITUDE": 0.0,
+  "WEATHER_LONGITUDE": 0.0,
+  "WEATHER_TIMEZONE": "UTC",
+  "PUBLIBIKE_STATION_ID": "YOUR_STATION_ID",
+  "PUBLIBIKE_STATION_SOURCE": "publibike",
+  "PUBLIBIKE_LOW_THRESHOLD": 2,
+  "PLUGIN_LAYOUT": {
+    "weather": {
+      "x": "FIRST_4",
+      "y": "FROM_3_TO_4",
+      "border": 1
+    },
+    "publibike": {
+      "x": "LAST_6",
+      "y": "FROM_3_TO_4",
+      "border": 1
+    }
+  }
+}
