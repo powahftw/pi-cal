@@ -18,7 +18,6 @@ def make_config(tmp_path):
         "UPSCALE": 1,
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
-        "PLUGIN_CACHE_DIR": str(tmp_path),
         "PUBLIBIKE_STATION_ID": 1234,
         "PUBLIBIKE_STATION_SOURCE": "publibike",
         "PUBLIBIKE_LOW_THRESHOLD": 3,

@@ -1,8 +1,8 @@
-import threading
-import types
 import sys
-
-import pytest
+import threading
+import time
+import types
+from concurrent.futures import ThreadPoolExecutor
 
 from app_config import validate_config
 from position import Position
@@ -60,103 +60,82 @@ def make_position():
     return Position(0, 0, 50, 20)
 
 
-def make_config(tmp_path):
-    config = dict(TEST_CONFIG)
-    config["PLUGIN_CACHE_DIR"] = str(tmp_path)
-    return config
+def wait_for_completion(plugin, executor, timeout=0.2):
+    deadline = time.monotonic() + timeout
+    dirty = False
+    while time.monotonic() < deadline:
+        dirty = plugin.tick(time.monotonic(), executor) or dirty
+        if plugin._fetch_future is None:
+            break
+        time.sleep(0.01)
+    return dirty
 
 
-def test_successful_fetch_updates_result_and_popups(tmp_path):
-    plugin = StatefulPlugin(make_position(), make_config(tmp_path))
+def test_successful_fetch_updates_result_and_popups():
+    plugin = StatefulPlugin(make_position(), dict(TEST_CONFIG))
 
-    plugin._fetch_once()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        plugin.tick(time.monotonic(), executor)
+        dirty = wait_for_completion(plugin, executor)
 
     result = plugin.get_current_result()
+    assert dirty is True
     assert result.status == PluginStatus.OK
     assert result.lines == ["fresh data"]
     assert plugin.consume_popups() == ["Heads up"]
-    assert plugin.consume_dirty() is True
-    assert plugin.consume_dirty() is False
 
 
-def test_timeout_marks_existing_data_as_stale(tmp_path):
-    plugin = StatefulPlugin(make_position(), make_config(tmp_path))
-    plugin._fetch_once()
-    plugin.consume_dirty()
+def test_timeout_keeps_last_good_lines_without_visual_stale_state():
+    plugin = StatefulPlugin(make_position(), dict(TEST_CONFIG))
 
-    plugin.mode = "timeout"
-    plugin._fetch_once()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        plugin.tick(time.monotonic(), executor)
+        wait_for_completion(plugin, executor)
+
+        plugin.mode = "timeout"
+        plugin.tick(time.monotonic() + plugin.fetch_interval_seconds(), executor)
+        time.sleep(plugin.fetch_timeout + 0.02)
+        dirty = plugin.tick(time.monotonic(), executor)
 
     result = plugin.get_current_result()
-    assert result.status == PluginStatus.STALE
+    assert dirty is False
+    assert result.status == PluginStatus.OK
     assert result.lines == ["fresh data"]
-
     plugin.block_event.set()
 
 
-def test_first_timeout_keeps_loading_state(tmp_path):
-    plugin = StatefulPlugin(make_position(), make_config(tmp_path))
+def test_first_timeout_keeps_loading_state():
+    plugin = StatefulPlugin(make_position(), dict(TEST_CONFIG))
     plugin.mode = "timeout"
 
-    plugin._fetch_once()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        plugin.tick(time.monotonic(), executor)
+        time.sleep(plugin.fetch_timeout + 0.02)
+        dirty = plugin.tick(time.monotonic(), executor)
 
     result = plugin.get_current_result()
+    assert dirty is False
     assert result.status == PluginStatus.LOADING
     assert result.lines == ["Loading..."]
-
     plugin.block_event.set()
 
 
-def test_fetch_error_surfaces_error_status(tmp_path):
-    plugin = StatefulPlugin(make_position(), make_config(tmp_path))
-    plugin._fetch_once()
-    plugin.consume_dirty()
+def test_fetch_error_surfaces_error_status():
+    plugin = StatefulPlugin(make_position(), dict(TEST_CONFIG))
 
-    plugin.mode = "error"
-    plugin._fetch_once()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        plugin.tick(time.monotonic(), executor)
+        wait_for_completion(plugin, executor)
+
+        plugin.mode = "error"
+        plugin.tick(time.monotonic() + plugin.fetch_interval_seconds(), executor)
+        dirty = wait_for_completion(plugin, executor)
 
     result = plugin.get_current_result()
+    assert dirty is True
     assert result.status == PluginStatus.ERROR
     assert result.error_message == "boom"
-    assert plugin.consume_dirty() is True
 
 
-def test_timeout_after_error_reuses_last_good_data_as_stale(tmp_path):
-    plugin = StatefulPlugin(make_position(), make_config(tmp_path))
-    plugin._fetch_once()
-    plugin.consume_dirty()
-
-    plugin.mode = "error"
-    plugin._fetch_once()
-    plugin.consume_dirty()
-
-    plugin.mode = "timeout"
-    plugin._fetch_once()
-
-    result = plugin.get_current_result()
-    assert result.status == PluginStatus.STALE
-    assert result.lines == ["fresh data"]
-
-    plugin.block_event.set()
-
-
-def test_successful_results_are_loaded_from_cache_as_stale(tmp_path):
-    config = make_config(tmp_path)
-    plugin = StatefulPlugin(make_position(), config)
-    plugin._fetch_once()
-
-    restored_plugin = StatefulPlugin(make_position(), config)
-
-    restored_result = restored_plugin.get_current_result()
-    assert restored_result.status == PluginStatus.STALE
-    assert restored_result.lines == ["fresh data"]
-
-
-def test_validate_config_only_requires_enabled_plugin_keys():
-    class NeedsFoo:
-        required_config_keys = ("FOO",)
-
+def test_validate_config_only_checks_core_settings():
     validate_config(dict(TEST_CONFIG))
-
-    with pytest.raises(ValueError, match="FOO"):
-        validate_config(dict(TEST_CONFIG), [NeedsFoo])

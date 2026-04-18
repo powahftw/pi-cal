@@ -12,7 +12,6 @@ def make_config(tmp_path):
         "UPSCALE": 1,
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
-        "PLUGIN_CACHE_DIR": str(tmp_path),
     }
 
 

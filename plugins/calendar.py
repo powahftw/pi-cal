@@ -14,12 +14,6 @@ class Calendar(Plugin):
     SCOPES = ['https://www.googleapis.com/auth/calendar.readonly']
     fetch_interval = 300
     fetch_timeout = 20
-    required_config_keys = ("CAL_TO_USE",)
-
-    @classmethod
-    def validate_config(cls, config):
-        if not isinstance(config["CAL_TO_USE"], (list, tuple, set)):
-            raise ValueError("CAL_TO_USE must be a list, tuple, or set")
 
     def __init__(self, position, config):
         super(Calendar, self).__init__(position, config)

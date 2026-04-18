@@ -51,16 +51,6 @@ class Weather(Plugin):
     name = "WEATHER"
     fetch_interval = 300
     fetch_timeout = 15
-    required_config_keys = ("WEATHER_LATITUDE", "WEATHER_LONGITUDE")
-
-    @classmethod
-    def validate_config(cls, config):
-        _require_number(config, "WEATHER_LATITUDE")
-        _require_number(config, "WEATHER_LONGITUDE")
-
-        timezone = config.get("WEATHER_TIMEZONE", "auto")
-        if not isinstance(timezone, str) or not timezone.strip():
-            raise ValueError("WEATHER_TIMEZONE must be a non-empty string")
 
     def __init__(self, position, config):
         super(Weather, self).__init__(position, config)
@@ -195,14 +185,6 @@ def _format_next_window(window):
         window["label"],
         datetime.fromisoformat(window["start"]).strftime("%H:%M"),
     )
-
-
-def _require_number(config, key):
-    value = config.get(key)
-    if not isinstance(value, (int, float)):
-        raise ValueError("{} must be a number".format(key))
-
-
 def _resolve_now(current_time, timezone_name):
     if isinstance(current_time, str):
         try:

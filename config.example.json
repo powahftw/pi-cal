@@ -2,7 +2,6 @@
   "UPSCALE": 2,
   "SECONDS_BETWEEN_CHECKING_UPDATES": 10,
   "SECONDS_BETWEEN_POPUPS": 10,
-  "PLUGIN_CACHE_DIR": ".plugin_cache",
   "ENABLED_PLUGINS": [
     "calendar",
     "timestamp",
@@ -18,9 +17,6 @@
   "PUBLIBIKE_STATION_ID": "YOUR_STATION_ID",
   "PUBLIBIKE_STATION_SOURCE": "publibike",
   "PUBLIBIKE_LOW_THRESHOLD": 2,
-  "REMOTE_CONFIG_URL": "",
-  "REMOTE_CONFIG_INTERVAL": 300,
-  "REMOTE_CONFIG_MIN_UPTIME": 30,
   "PLUGIN_LAYOUT": {
     "weather": {
       "x": "FIRST_4",

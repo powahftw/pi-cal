@@ -17,20 +17,6 @@ class PubliBike(Plugin):
     name = "PUBLIBIKE"
     fetch_interval = 300
     fetch_timeout = 10
-    required_config_keys = ("PUBLIBIKE_STATION_ID",)
-
-    @classmethod
-    def validate_config(cls, config):
-        station_id = config.get("PUBLIBIKE_STATION_ID")
-        threshold = config.get("PUBLIBIKE_LOW_THRESHOLD", 2)
-        source = config.get("PUBLIBIKE_STATION_SOURCE", SOURCE_PUBLIBIKE)
-
-        if not isinstance(station_id, (int, str)) or not str(station_id).strip():
-            raise ValueError("PUBLIBIKE_STATION_ID must be a non-empty string or integer")
-        if not isinstance(threshold, int) or threshold < 0:
-            raise ValueError("PUBLIBIKE_LOW_THRESHOLD must be a non-negative integer")
-        if source not in {SOURCE_PUBLIBIKE, SOURCE_VELOSPOT}:
-            raise ValueError("PUBLIBIKE_STATION_SOURCE must be 'publibike' or 'velospot'")
 
     def __init__(self, position, config):
         super(PubliBike, self).__init__(position, config)

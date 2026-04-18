@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import time
 
@@ -28,11 +29,11 @@ class Pi:
         )
         self.screen = new_palette_image(self.display_size, inky.WHITE)
         self.plugins = {}
+        self._executor = None
 
     def register_plugin(self, plugin_class, position):
         try:
             plugin = plugin_class(position, self.config)
-            plugin.start()
             self.plugins[plugin.name] = plugin
             logger.info(
                 "Plugin %s loaded - X: %s Y: %s Width: %s Height: %s",
@@ -45,14 +46,17 @@ class Pi:
             return False
 
     def stop_plugins(self):
-        for plugin in self.plugins.values():
-            plugin.stop()
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None
 
     def maybe_update_and_refresh(self):
         logging.info("Checking plugin state...")
+        executor = self._ensure_executor()
         need_refresh = False
+        now = time.monotonic()
         for _, plugin in self._sorted_plugins():
-            if plugin.consume_dirty():
+            if plugin.tick(now, executor):
                 need_refresh = True
         popups = self.collect_and_clear_popups()
 
@@ -65,6 +69,12 @@ class Pi:
 
         if popups:
             self.refresh_screen()
+
+    def show_loading_screen(self):
+        loading = Popup(["Loading..."], (self.inky.WIDTH, self.inky.HEIGHT), self.config)
+        loading_screen = new_palette_image(self.display_size, self.inky.WHITE)
+        self.add_image(loading.render_popup(), loading.position, background=loading_screen)
+        self.refresh_image(loading_screen)
 
     def collect_and_clear_popups(self):
         pending_popups = []
@@ -116,6 +126,11 @@ class Pi:
 
     def _sorted_plugins(self):
         return sorted(self.plugins.items(), key=lambda item: item[1].position.get_z_index())
+
+    def _ensure_executor(self):
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=max(1, len(self.plugins)))
+        return self._executor
 
 
 class Popup(Plugin):

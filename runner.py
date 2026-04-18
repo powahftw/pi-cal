@@ -2,7 +2,6 @@ import logging
 import os
 import signal
 import sys
-import threading
 import time
 import uuid
 
@@ -16,7 +15,6 @@ from plugins.time import Time
 from plugins.timestamp import Timestamp
 from plugins.weather import Weather
 from position import Position
-from remote_config import RemoteConfigWatcher
 
 logger = logging.getLogger(__name__)
 
@@ -65,11 +63,8 @@ DEFAULT_LAYOUTS = {
 
 
 def build_validated_config(raw_config):
-    enabled_aliases = resolve_enabled_plugin_aliases(raw_config)
-    plugin_classes = [PLUGIN_REGISTRY[alias] for alias in enabled_aliases]
-    config = validate_config(raw_config, plugin_classes)
-    RemoteConfigWatcher.validate_settings(config)
-    return config
+    resolve_enabled_plugin_aliases(raw_config)
+    return validate_config(raw_config)
 
 
 def resolve_enabled_plugin_aliases(config):
@@ -102,18 +97,10 @@ def main():
     inky = InkyPHAT('black') if RUNNING_ON_PI else InkyMock()
     pi = Pi(inky, config)
     running = True
-    restart_requested = threading.Event()
 
     for alias in config["ENABLED_PLUGINS"]:
         pi.register_plugin(PLUGIN_REGISTRY[alias], build_position(config, alias))
-
-    watcher = RemoteConfigWatcher(
-        config=config,
-        config_path=config_path,
-        validate_config=build_validated_config,
-        request_restart=restart_requested.set,
-    )
-    watcher.start()
+    pi.show_loading_screen()
 
     def shutdown(signum, frame):
         nonlocal running
@@ -125,17 +112,12 @@ def main():
         signal.signal(signal.SIGTERM, shutdown)
 
     try:
-        while running and not restart_requested.is_set():
+        while running:
             logging.info("Checking updates")
             pi.maybe_update_and_refresh()
             time.sleep(config["SECONDS_BETWEEN_CHECKING_UPDATES"])
     finally:
         pi.stop_plugins()
-        watcher.stop()
-
-    if restart_requested.is_set():
-        logger.info("Restarting after remote config update")
-        os.execv(sys.executable, [sys.executable] + sys.argv)
 
     return 0
 

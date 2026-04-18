@@ -21,7 +21,6 @@ def make_config(tmp_path):
         "UPSCALE": 1,
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
-        "PLUGIN_CACHE_DIR": str(tmp_path),
         "WEATHER_LATITUDE": 12.34,
         "WEATHER_LONGITUDE": 56.78,
         "WEATHER_TIMEZONE": "UTC",

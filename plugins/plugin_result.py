@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional
 class PluginStatus(Enum):
     LOADING = auto()
     OK = auto()
-    STALE = auto()
     ERROR = auto()
 
 
@@ -20,7 +19,7 @@ class PluginResult:
     payload: Dict[str, Any] = field(default_factory=dict)
 
     def is_displayable(self):
-        return self.status in (PluginStatus.OK, PluginStatus.STALE)
+        return self.status == PluginStatus.OK
 
     def clone(self, popups=None):
         cloned_popups = self.popups if popups is None else popups

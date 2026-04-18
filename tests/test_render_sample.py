@@ -31,7 +31,6 @@ def test_render_sample_timestamp_only(tmp_path):
         "UPSCALE": 1,
         "SECONDS_BETWEEN_CHECKING_UPDATES": 1,
         "SECONDS_BETWEEN_POPUPS": 1,
-        "PLUGIN_CACHE_DIR": str(tmp_path / ".plugin_cache"),
     }
     pi = Pi(FakeInky(), config)
     plugin = StaticTimestampPlugin(Position(0, 0, 212, 24), config)

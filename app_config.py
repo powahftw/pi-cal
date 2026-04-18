@@ -5,9 +5,6 @@ BASE_REQUIRED_KEYS = {"UPSCALE", "SECONDS_BETWEEN_CHECKING_UPDATES"}
 DEFAULT_CONFIG = {
     "ENABLED_PLUGINS": ["calendar", "timestamp", "memused"],
     "SECONDS_BETWEEN_POPUPS": 10,
-    "PLUGIN_CACHE_DIR": ".plugin_cache",
-    "REMOTE_CONFIG_INTERVAL": 300,
-    "REMOTE_CONFIG_MIN_UPTIME": 30,
 }
 
 
@@ -16,26 +13,17 @@ def load_config(path="config.json"):
         return json.load(config_file)
 
 
-def validate_config(config, plugin_classes=()):
+def validate_config(config):
     normalized_config = dict(DEFAULT_CONFIG)
     normalized_config.update(config)
 
-    required_keys = set(BASE_REQUIRED_KEYS)
-    for plugin_class in plugin_classes:
-        required_keys.update(getattr(plugin_class, "required_config_keys", ()))
-
-    missing_keys = sorted(required_keys - set(normalized_config.keys()))
+    missing_keys = sorted(BASE_REQUIRED_KEYS - set(normalized_config.keys()))
     if missing_keys:
         raise ValueError(
             "config.json is missing required keys: {}".format(", ".join(missing_keys))
         )
 
     _validate_base_config(normalized_config)
-
-    for plugin_class in plugin_classes:
-        validator = getattr(plugin_class, "validate_config", None)
-        if callable(validator):
-            validator(normalized_config)
 
     return normalized_config
 
@@ -44,12 +32,6 @@ def _validate_base_config(config):
     _require_positive_int(config, "UPSCALE")
     _require_positive_number(config, "SECONDS_BETWEEN_CHECKING_UPDATES")
     _require_positive_number(config, "SECONDS_BETWEEN_POPUPS")
-    _require_positive_number(config, "REMOTE_CONFIG_INTERVAL")
-    _require_non_negative_number(config, "REMOTE_CONFIG_MIN_UPTIME")
-
-    cache_dir = config.get("PLUGIN_CACHE_DIR")
-    if not isinstance(cache_dir, str) or not cache_dir.strip():
-        raise ValueError("PLUGIN_CACHE_DIR must be a non-empty string")
 
     enabled_plugins = config.get("ENABLED_PLUGINS")
     if not isinstance(enabled_plugins, (list, tuple)):
@@ -76,10 +58,6 @@ def _validate_base_config(config):
                     )
                 )
 
-    remote_url = config.get("REMOTE_CONFIG_URL")
-    if remote_url is not None and (not isinstance(remote_url, str) or not remote_url.strip()):
-        raise ValueError("REMOTE_CONFIG_URL must be a non-empty string when provided")
-
 
 def _require_positive_int(config, key):
     value = config.get(key)
@@ -91,9 +69,3 @@ def _require_positive_number(config, key):
     value = config.get(key)
     if not isinstance(value, (int, float)) or value <= 0:
         raise ValueError("{} must be a positive number".format(key))
-
-
-def _require_non_negative_number(config, key):
-    value = config.get(key)
-    if not isinstance(value, (int, float)) or value < 0:
-        raise ValueError("{} must be a non-negative number".format(key))
